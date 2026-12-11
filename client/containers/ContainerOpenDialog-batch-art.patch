@@ -1,0 +1,135 @@
+--- ContainerOpenDialog.as
++++ ContainerOpenDialog.as
+@@ -8,4 +8,5 @@
+    import controls.base.LabelBase;
+    import controls.buttons.h50px.GreyBigButton;
++   import era2019.containers.ContainerBatchArt;
+    import era2019.containers.ContainerReplay;
+    import flash.display.Bitmap;
+@@ -74,4 +75,10 @@
+       private static const STATE_FAST_FORWARD:int = 8;
+
++      private static const STATE_BATCH_CLOSED:int = 9;
++
++      private static const BATCH_ART_WAIT_MS:int = 5000;
++
++      private static const BATCH_CLOSED_HOLD_MS:int = 200;
++
+       private static const FAST_REWARD_HOLD_MS:int = 350;
+
+@@ -120,4 +127,10 @@
+       private var fastForwardRequested:Boolean = false;
+
++      private var openingMode:int = 0;
++
++      private var batchArtApplied:Boolean = false;
++
++      private var batchClosedSince:int = -1;
++
+       private var openButtonsPanel:Sprite = new Sprite();
+
+@@ -216,4 +229,8 @@
+       public function select(param1:int) : void
+       {
++         if(param1 != 0)
++         {
++            this.applyBatchArt();
++         }
+          if(param1 == 0)
+          {
+@@ -254,4 +271,48 @@
+       }
+
++      private function applyBatchArt() : Boolean
++      {
++         if(this.batchArtApplied)
++         {
++            return true;
++         }
++         var images:Object = ContainerBatchArt.images;
++         if(images == null)
++         {
++            return false;
++         }
++         var sceneWidth:int = WINDOW_WIDTH - 2 * MARGIN;
++         var sceneHeight:int = WINDOW_HEIGHT - 2 * MARGIN - BUTTON_PANEL_HEIGHT - 5;
++         for(var mode:int = 1; mode <= 2; mode++)
++         {
++            var count:int = mode == 1 ? 5 : 15;
++            var closed:Bitmap = this.bgClosed.getChildAt(mode) as Bitmap;
++            var opened:Bitmap = this.bgOpen.getChildAt(mode) as Bitmap;
++            var light:Bitmap = this.bgLight.getChildAt(mode) as Bitmap;
++            closed.bitmapData = images[count + "-closed.png"];
++            opened.bitmapData = images[count + "-open.png"];
++            this.alignBitmap(closed,sceneWidth,sceneHeight,10,-10);
++            this.alignBitmap(opened,sceneWidth,sceneHeight,10,-10);
++            light.bitmapData = images["light.png"];
++            light.width = sceneWidth / this.bgLight.scaleX;
++            light.height = sceneHeight / this.bgLight.scaleY;
++         }
++         this.batchArtApplied = true;
++         return true;
++      }
++
++      private function batchClosedReady(now:int) : Boolean
++      {
++         if(!this.applyBatchArt())
++         {
++            return this.fastForwardRequested || !ContainerBatchArt.loading || now - this.timer >= BATCH_ART_WAIT_MS;
++         }
++         if(this.batchClosedSince < 0)
++         {
++            this.batchClosedSince = now;
++         }
++         return this.fastForwardRequested || now - this.batchClosedSince >= BATCH_CLOSED_HOLD_MS;
++      }
++
+       private function startOpeningBox() : void
+       {
+@@ -264,5 +325,5 @@
+          }
+          this.colorize((this.presents[0] as Present).color);
+-         this.state = STATE_OPEN;
++         this.state = this.openingMode == 0 ? STATE_OPEN : STATE_BATCH_CLOSED;
+          this.backgroundPlane.addChild(this.bgOpen);
+          this.backgroundPlane.addChild(this.bgLight);
+@@ -383,4 +444,13 @@
+             this.visualStep = this.lastVisualTick == 0 ? 1 : (visualNow - this.lastVisualTick) * 60 / 1000;
+             this.lastVisualTick = visualNow;
++            if(this.state == STATE_BATCH_CLOSED)
++            {
++               if(!this.batchClosedReady(visualNow))
++               {
++                  return;
++               }
++               this.state = STATE_OPEN;
++               this.timer = visualNow;
++            }
+             if(this.fastForwardRequested)
+             {
+@@ -785,6 +855,8 @@
+       private function onRollOver(param1:MouseEvent) : void
+       {
+-         var _loc2_:OpenBoxButton = param1.target as OpenBoxButton;
+-         this.select(_loc2_.mode);
++         if(this.state == STATE_SELECT)
++         {
++            this.select(OpenBoxButton(param1.currentTarget).mode);
++         }
+       }
+
+@@ -801,5 +873,13 @@
+          this.presents = [];
+          ContainerReplay.reset(this.backgroundPlane,this.bgClosed,this.bgOpen,this.bgLight,this.present,this.multiplier,[this.shine1,this.shine2,this.dust,this.stars,this.present]);
+-         var _loc2_:OpenBoxButton = param1.target as OpenBoxButton;
++         var _loc2_:OpenBoxButton = param1.currentTarget as OpenBoxButton;
++         this.openingMode = _loc2_.mode;
++         this.select(this.openingMode);
++         this.batchClosedSince = -1;
++         if(this.openingMode != 0)
++         {
++            this.batchClosedSince = this.batchArtApplied ? getTimer() : -1;
++            ContainerBatchArt.load();
++         }
+          this.window.removeChild(this.openButtonsPanel);
+          this.window.removeChild(this.closeButton);
