@@ -107,6 +107,13 @@
 +            }
              if(this.fastForwardRequested)
              {
+@@ -402,5 +472,5 @@
+             _loc4_ = Number(NaN);
+             _loc5_ = null;
+-            _loc6_ = (getTimer() - this.timer) / 500;
++            _loc6_ = (getTimer() - this.timer) / 650;
+             _loc7_ = this.presents[this.index];
+             _loc8_ = this.presents[this.index + 1] as Present;
 @@ -785,6 +855,8 @@
        private function onRollOver(param1:MouseEvent) : void
        {
