@@ -1,6 +1,7 @@
 """Insert the compiled artwork helper and retain only the edited dialog tag."""
 
 import argparse
+import lzma
 import struct
 import zlib
 from pathlib import Path
@@ -13,9 +14,15 @@ DIALOG = b"alternativa/tanks/model/item/container/gui/opening/ContainerOpenDialo
 
 def read_swf(swf):
     signature, version, length = struct.unpack_from("<3sBI", swf)
-    if signature not in (b"FWS", b"CWS"):
+    if signature == b"ZWS":
+        if struct.unpack_from("<I", swf, 8)[0] != len(swf) - 17:
+            raise ValueError("Invalid LZMA stream length")
+        stream = swf[12:17] + struct.pack("<Q", length - 8) + swf[17:]
+        body = lzma.LZMADecompressor(format=lzma.FORMAT_ALONE).decompress(stream)
+    elif signature in (b"FWS", b"CWS"):
+        body = zlib.decompress(swf[8:]) if signature == b"CWS" else swf[8:]
+    else:
         raise ValueError(f"Unsupported SWF signature {signature!r}")
-    body = zlib.decompress(swf[8:]) if signature == b"CWS" else swf[8:]
     if len(body) != length - 8:
         raise ValueError("Invalid SWF length")
     frame_header_end = (5 + (body[0] >> 3) * 4 + 7) // 8 + 4
