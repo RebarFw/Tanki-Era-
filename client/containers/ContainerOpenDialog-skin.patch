@@ -1,0 +1,32 @@
+--- ContainerOpenDialog.as
++++ ContainerOpenDialog.as
+@@ -11,4 +11,5 @@
+    import era2019.containers.ContainerReplay;
+    import flash.display.Bitmap;
++   import flash.filters.ColorMatrixFilter;
+    import flash.display.BitmapData;
+    import flash.display.BlendMode;
+@@ -183,5 +184,5 @@
+       private var batchLoader:BatchResourceLoader;
+
+-      public function ContainerOpenDialog(param1:ContainerResourceCC, param2:int, param3:Boolean = false)
++      public function ContainerOpenDialog(param1:ContainerResourceCC, param2:int, param3:Boolean = false, skin:Boolean = false)
+       {
+          this.batchLoader = new BatchResourceLoader(this.onBoxResourcesLoaded);
+@@ -192,4 +193,16 @@
+          addChild(this.window);
+          this.addResourcesToLoad();
++         if(skin)
++         {
++            // Tint only the crate layers. Reward cards, lights and shared bitmaps stay untouched.
++            var finish:ColorMatrixFilter = new ColorMatrixFilter([
++               0,-0.65,2.4,0,9,
++               0,-0.42,1.65,0,7,
++               0,0.06,0.24,0,6,
++               0,0,0,1,0
++            ]);
++            this.bgClosed.filters = [finish];
++            this.bgOpen.filters = [finish];
++         }
+          addEventListener(Event.REMOVED_FROM_STAGE,this.removed,false,0,true);
+       }

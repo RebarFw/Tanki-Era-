@@ -1,0 +1,127 @@
+--- ContainerIntegration.as
++++ ContainerIntegration.as
+@@ -37,5 +37,18 @@
+       private static var pending:String;
+
+-      private static var count:int = 0;
++      private static var standardCount:int = 0;
++      private static var skinCount:int = 0;
++      private static var skinDialog:Boolean = false;
++      private static var pendingCommand:String;
++
++      private static function isSkin(object:Object) : Boolean
++      {
++         return object != null && object.id.low == 1962011;
++      }
++
++      private static function get count() : int
++      {
++         return isSkin(item) ? skinCount : standardCount;
++      }
+
+       private static var serial:int = 0;
+@@ -60,5 +73,5 @@
+       public static function isContainer(object:Object) : Boolean
+       {
+-         return object != null && object.id.low == 1962010;
++         return isSkin(object) || (object != null && object.id.low == 1962010);
+       }
+
+@@ -83,8 +96,5 @@
+          {
+             ContainerPanel.localeService = OSGi.getInstance().getService(ILocaleService) as ILocaleService;
+-            actions = new ContainerPanel(openDialog,function():void
+-            {
+-               network().send("lobby;show_payment");
+-            });
++            actions = new ContainerPanel(openDialog,isSkin(item) ? null : openShop);
+             network().send("garage;containers_get_state");
+          }
+@@ -93,4 +103,9 @@
+          panel.upgradeButton.visible = false;
+          layout(panel);
++      }
++
++      private static function openShop() : void
++      {
++         network().send("lobby;show_payment");
+       }
+
+@@ -110,5 +125,5 @@
+          if(nameLabel != null)
+          {
+-            nameLabel.text = "Container (" + count + ")";
++            nameLabel.text = (isSkin(item) ? "Skin Container (" : "Container (") + count + ")";
+          }
+       }
+@@ -133,5 +148,5 @@
+       public static function openDialog() : void
+       {
+-         if(count <= 0 || dialog != null)
++         if(item == null || count <= 0 || dialog != null || pending != null)
+          {
+             return;
+@@ -139,5 +154,6 @@
+          ContainerOpenDialog.localeService = OSGi.getInstance().getService(ILocaleService) as ILocaleService;
+          var cc:ContainerResourceCC = new ContainerResourceCC(Assets.image(Assets.closed),Assets.image(Assets.light),Assets.image(Assets.opened),Assets.image(Assets.closed),Assets.image(Assets.light),Assets.image(Assets.opened),Assets.image(Assets.closed),Assets.image(Assets.light),Assets.image(Assets.opened));
+-         dialog = new ContainerOpenDialog(cc,count,false);
++         skinDialog = isSkin(item);
++         dialog = new ContainerOpenDialog(cc,count,false,skinDialog);
+          dialog.addEventListener(ContainerEvent.OPEN,onOpen,false,0,true);
+          dialog.addEventListener(Event.CLOSE,onClose,false,0,true);
+@@ -152,10 +168,20 @@
+          }
+          pending = "c" + getTimer() + "_" + ++serial + "_" + uint(Math.random() * 4294967295);
+-         network().send("garage;containers_open;" + event.count + ";" + pending);
++         pendingCommand = "garage;containers_open;" + (skinDialog ? "skin:" : "") + event.count + ";" + pending;
++         network().send(pendingCommand);
+          if(actions != null)
+          {
+             actions.setOpenButtonEnabled(false);
+          }
+-         ContainerReplay.request(dialog,pending,event.count,network().send);
++         ContainerReplay.request(dialog,pending,event.count,retry);
++      }
++
++      private static function retry(ignored:String) : void
++      {
++         // The shared replay helper builds the old standard-only command.
++         if(pending != null)
++         {
++            network().send(pendingCommand);
++         }
+       }
+
+@@ -282,9 +308,14 @@
+          var data:Object = JSON.parse(command.args[1]);
+          PremiumGarageCard.filterInventory(data);
+-         count = int(data.count);
+-         ContainerReplay.update(dialog,count);
+-         layout(currentPanel);
+          if(key == "containers_state")
+          {
++            standardCount = int(data.count);
++            // Supply and quest updates can carry only the standard count.
++            if(data.skinCount != null)
++            {
++               skinCount = int(data.skinCount);
++            }
++            ContainerReplay.update(dialog,skinDialog ? skinCount : standardCount);
++            layout(currentPanel);
+             if(data.inventory != null)
+             {
+@@ -298,4 +329,14 @@
+             return true;
+          }
++         if(skinDialog)
++         {
++            skinCount = int(data.count);
++         }
++         else
++         {
++            standardCount = int(data.count);
++         }
++         ContainerReplay.update(dialog,int(data.count));
++         layout(currentPanel);
+          var rewards:Vector.<ContainerGivenItem> = new Vector.<ContainerGivenItem>();
+          var ordered:Array = orderRewards(data.rewards);

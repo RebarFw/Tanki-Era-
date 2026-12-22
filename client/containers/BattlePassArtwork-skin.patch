@@ -1,0 +1,10 @@
+--- BattlePassArtwork.as
++++ BattlePassArtwork.as
+@@ -118,4 +118,7 @@
+                bitmap = new Art0() as Bitmap;
+                break;
++            case "container_skin":
++               bitmap = new BattlePassArtwork_Art25() as Bitmap;
++               break;
+             case "container_standard":
+                bitmap = new Art1() as Bitmap;
