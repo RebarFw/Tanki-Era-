@@ -1,7 +1,7 @@
 """Rebuild only cache buckets whose registered public resource bytes changed."""
 from __future__ import annotations
-import hashlib,json,os,pathlib,struct,uuid,time,re
-from publish import canonical,sha,validate_cache
+import argparse,hashlib,json,os,pathlib,struct,uuid,time,re
+from publish import MIN_COMPRESSION_SAVINGS,canonical,compressed_variant,sha,validate_cache
 
 EXTENSIONS={'jpg','jpeg','xml','3ds','tara','swf','png','tnk','json','mp3'}
 
@@ -25,15 +25,67 @@ def snapshot(root,payload):
     else:atomic(target,payload)
     return digest
 
+def encode_bundle(content, share=False):
+    """Retain the v1 file table. The AIR reader seeks each record independently."""
+    payload = bytearray()
+    offsets = {}
+    if share:
+        # Keep whole archives intact. Loose files often already occur verbatim
+        # inside them, even when filenames or image extensions differ.
+        for path, data in content.items():
+            if path.endswith('.tara') and data not in offsets:
+                offsets[data] = len(payload)
+                payload.extend(data)
+    archive_end = len(payload)
+    rows = []
+    for path, data in content.items():
+        offset = offsets.get(data, -1) if share else -1
+        if offset < 0 and archive_end and data:
+            offset = payload.find(data, 0, archive_end)
+        if offset < 0:
+            offset = len(payload)
+            payload.extend(data)
+        if share:
+            offsets[data] = offset
+        rows.append(dict(path=path, sha256=hashlib.sha256(data).hexdigest(),
+                         size=len(data), offset=offset))
+    header = canonical(dict(files=rows, format=1))
+    return b'TEPK\x01' + struct.pack('>I', len(header)) + header + payload
+
+def transfer_size(binary):
+    return len(compressed_variant(binary) or binary)
+
+def garage_bundle(content, original):
+    # AIR readBytes(..., length=0) reads through EOF. Leave that layout alone.
+    if not all(content.values()):
+        return original
+    compact = encode_bundle(content, share=True)
+    # A smaller raw package can lose its zlib variant. Don't churn immutable
+    # URLs unless both the fallback and the normal download improve.
+    if len(original) - len(compact) < MIN_COMPRESSION_SAVINGS:
+        return original
+    if transfer_size(original) - transfer_size(compact) < MIN_COMPRESSION_SAVINGS:
+        return original
+    return compact
+
 def refresh(cache_root,static_root):
-    cache_root=pathlib.Path(cache_root);static_root=pathlib.Path(static_root).resolve()
+    """With static_root=None, only compact existing, verified garage packages."""
+    cache_root=pathlib.Path(cache_root)
+    if static_root is None:
+        validate_cache(cache_root)
+    else:
+        static_root=pathlib.Path(static_root).resolve()
     manifest=json.loads((cache_root/'manifest.json').read_bytes());original_manifest=canonical(manifest);changed=[]
     for package_name,package in manifest['packages'].items():
+        garage = package.get('group') == 'garage'
+        if static_root is None and not garage:
+            continue
         old=(cache_root/package['path']).read_bytes();assert hashlib.sha256(old).hexdigest()==package['sha256']
         header_length=struct.unpack('>I',old[5:9])[0];index=json.loads(old[9:9+header_length]);body=old[9+header_length:]
         content={row['path']:body[row['offset']:row['offset']+row['size']]for row in index['files']}
         original=dict(content)
-        for key in package['resources']:
+        source_keys = package['resources'] if static_root is not None else ()
+        for key in source_keys:
             resource=manifest['resources'].get(key)
             if resource is None or resource['package']!=package_name:continue
             files=resource['files'];before=canonical(files)
@@ -51,11 +103,13 @@ def refresh(cache_root,static_root):
             # package. Removing a registered resource requires an explicit index edit.
             for meta in files.values():assert meta['path']in content and hashlib.sha256(content[meta['path']]).hexdigest()==meta['sha256']
             if canonical(files)!=before:resource['revision']=hashlib.sha256(canonical(files)).hexdigest()
-        if content==original:continue
-        rows=[];payload=bytearray()
-        for path,data in content.items():
-            rows.append(dict(path=path,sha256=hashlib.sha256(data).hexdigest(),size=len(data),offset=len(payload)));payload.extend(data)
-        header=canonical(dict(files=rows,format=1));binary=b'TEPK\x01'+struct.pack('>I',len(header))+header+payload
+        if content == original and static_root is not None:
+            continue
+        binary = old if static_root is None else encode_bundle(content)
+        if garage:
+            binary = garage_bundle(content, binary)
+        if binary == old:
+            continue
         digest=hashlib.sha256(binary).hexdigest();relative='packages/'+digest+'.tpk'
         atomic(cache_root/relative,binary)
         package.update(path=relative,sha256=digest,size=len(binary),version=digest);package.pop('url',None);package.pop('zlib',None)
@@ -95,3 +149,9 @@ def activate(source_root,runtime_root,candidate):
         atomic(root/'manifest.sha256',(digest+'\n').encode())
     for root in [source_root,runtime_root]:atomic(root/'active-release.sha256',(digest+'\n').encode())
     return digest
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description='Repack a staging copy without scanning static assets or activating it.')
+    parser.add_argument('--compact-garage', required=True, type=pathlib.Path, metavar='CACHE_ROOT')
+    args = parser.parse_args()
+    print('Repacked garage packages:', refresh(args.compact_garage, None))

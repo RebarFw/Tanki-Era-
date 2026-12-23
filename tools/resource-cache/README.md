@@ -24,6 +24,32 @@ path variants are normalized. This applies to both resource ports and loopback.
 Local source copies remain available for publishing and rollback, but are not
 served as cache payloads. Other HTTP resources retain their existing rate limits.
 
+## Garage packages
+
+The v1 TEPK index gives each file its own offset, size and SHA-256. A garage
+package can store a model or image once when a loose file has exactly the same
+bytes as a range inside a TARA archive. Other duplicate files in the same
+package can also share an offset. AIR still verifies and installs every file
+under its original name. File hashes, resource revisions, cache namespace and
+the contents of the archives stay unchanged.
+
+The publisher uses this layout when rebuilding a changed garage package if it
+saves at least 32 KiB both on the raw package and on the preferred download
+after applying the zlib selection rule. All other groups keep their layout.
+
+To repack existing garage packages, run the following from the tool directory
+with a **staging copy** of the cache including its packages.
+
+```sh
+python refresh.py --compact-garage /path/to/staging/assets/resource-cache/v1
+```
+
+This checks the input, reads only indexed packages, writes new hash-named
+packages and updates the staging manifest and checksum. It skips source scans
+and leaves the active release pointer alone. Publish the staging copy with
+`publish.py`, verify the public downloads with `verify_public.py`, then activate
+using the normal release procedure. Keep the previous packages for rollback.
+
 ## Automatic publication on this host
 
 Once enabled after validation, `Start-Watch.ps1` starts a hidden, single-instance

@@ -13,10 +13,17 @@ HASH = re.compile(r'^[0-9a-f]{64}$')
 MIN_COMPRESSION_SAVINGS = 32 * 1024
 
 
-def compressed_bundle(source, output):
-    original = source.read_bytes()
+def compressed_variant(original):
     compressed = zlib.compress(original, level=6)
     if len(original) - len(compressed) < MIN_COMPRESSION_SAVINGS:
+        return None
+    return compressed
+
+
+def compressed_bundle(source, output):
+    original = source.read_bytes()
+    compressed = compressed_variant(original)
+    if compressed is None:
         return None
     assert zlib.decompress(compressed) == original
     digest = hashlib.sha256(compressed).hexdigest()

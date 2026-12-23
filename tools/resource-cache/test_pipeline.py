@@ -30,6 +30,65 @@ class Pipeline(unittest.TestCase):
     def tearDown(self):self.temp.cleanup()
     def write(self,m):
         data=canonical(m);atomic(self.cache/'manifest.json',data);atomic(self.cache/'manifest.sha256',(hashlib.sha256(data).hexdigest()+'\n').encode())
+    def test_compact_garage_reuses_exact_ranges_and_preserves_resources(self):
+        import random
+        # A loose file can precede its archive in the index. A nearly identical
+        # file must still have its own range, regardless of its filename.
+        image = random.Random(12).randbytes(96 * 1024)
+        other = b'!' + image[1:]
+        archive = struct.pack('>IH', 1, 1) + b'i' + struct.pack('>I', len(image)) + image
+        files = {'details.jpg': image, '3ds.tara': archive, 'copy.jpg': image,
+                 'different.jpg': other, 'more.tara': archive}
+        package = bundle(self.cache, 'one', {'1:1': files})
+        package.update(group='garage', zlib={'size': 1})
+        self.manifest['packages']['one'] = package
+        self.manifest['resources']['1:1']['files'] = {
+            name: dict(path='1/1/' + name, size=len(data), sha256=hashlib.sha256(data).hexdigest())
+            for name, data in files.items()
+        }
+        self.write(self.manifest)
+        self.assertEqual(refresh(self.cache, None), ['one'])
+        result, _ = validate_cache(self.cache)
+        compact = result['packages']['one']
+        self.assertNotIn('url', compact)
+        self.assertNotIn('zlib', compact)
+        self.assertEqual(result['resources'], self.manifest['resources'])
+        self.assertEqual(result['packages']['two'], self.manifest['packages']['two'])
+        self.assertEqual((self.cache/'active-release.sha256').read_text().strip(), self.old_sha)
+        self.assertTrue((self.cache/package['path']).exists())
+        binary = (self.cache/compact['path']).read_bytes()
+        start = 9 + struct.unpack('>I', binary[5:9])[0]
+        self.assertEqual(len(binary) - start, len(archive) + len(other))
+        for row in json.loads(binary[9:start])['files']:
+            pos = start + row['offset']
+            self.assertEqual(binary[pos:pos + row['size']], files[row['path'].split('/')[-1]])
+        self.assertEqual(refresh(self.cache, None), [])
+        self.assertEqual(validate_cache(self.cache)[0], result)
+        # A later edit to a loose file must not mutate bytes in the archive.
+        atomic(self.static/'1/1/details.jpg', b'new')
+        self.assertEqual(refresh(self.cache, self.static), ['one'])
+        edited, _ = validate_cache(self.cache)
+        self.assertEqual(edited['resources']['1:1']['files']['3ds.tara']['sha256'],
+                         hashlib.sha256(archive).hexdigest())
+        self.assertEqual(refresh(self.cache, None), [])
+
+    def test_garage_keeps_already_compressible_package(self):
+        from refresh import encode_bundle, garage_bundle
+        data = b'a' * 100000
+        files = {'one.jpg': data, 'two.jpg': data}
+        original = encode_bundle(files)
+        self.assertGreater(len(original) - len(encode_bundle(files, True)), 32768)
+        self.assertEqual(garage_bundle(files, original), original)
+
+    def test_garage_compaction_checks_input_before_repacking(self):
+        self.manifest['packages']['one']['group'] = 'garage'
+        self.write(self.manifest)
+        before = (self.cache/'manifest.json').read_bytes()
+        atomic(self.cache/self.manifest['packages']['one']['path'], b'corrupt')
+        with self.assertRaises(AssertionError):
+            refresh(self.cache, None)
+        self.assertEqual((self.cache/'manifest.json').read_bytes(), before)
+
     def test_complete_coverage(self):self.assertTrue(validate_cache(self.cache)[1]['all_required_resources_covered'])
     def test_unchanged_cache_reuses_every_bundle(self):
         before=copy.deepcopy(self.manifest['packages']);self.assertEqual(refresh(self.cache,self.static),[]);self.assertEqual(json.loads((self.cache/'manifest.json').read_bytes())['packages'],before)
