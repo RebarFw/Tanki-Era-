@@ -6,6 +6,7 @@ Extract the **Tanki Era v1,4** folder and open **Tanki Era.exe**.
 
 ## What's new
 
+- **Optional bots.** Check **Bots** below **Supplies** when creating a battle to fill empty slots. Bots give up their places as players join. The box starts unchecked.
 - **FPS cap.** Use **Settings → Game** to choose 60–240 FPS in steps of 10 for hardware-accelerated battles. The HUD shows a one-second average of measured FPS.
 - **Controls.** You can rebind **Show protections and alterations** directly below **Shoot**. Hold the assigned key to show the overlay. The number-row supply keys follow the bindings saved in Controls.
 - **Clicker.** The settings use the standard gray panel style. Apply briefly shows **Applied**, and notifications identify the profile with **Started** or **Stopped**.
