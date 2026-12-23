@@ -20,8 +20,20 @@ def compressed_variant(original):
     return compressed
 
 
-def compressed_bundle(source, output):
+def compressed_bundle(source, output, variant=None):
     original = source.read_bytes()
+    if variant and not variant.get('url'):
+        # The offline optimizer stages stronger zlib streams separately. Bind
+        # them to the TEPK here before any content is submitted for publication.
+        digest = variant['sha256']
+        if not HASH.fullmatch(digest):
+            raise ValueError('Invalid variant digest')
+        path = source.parent.parent / 'variants' / (digest + '.tpk.zlib')
+        if not path.is_file() or path.stat().st_size != variant['size'] or sha(path) != digest:
+            raise ValueError('Missing or corrupt staged variant: ' + digest)
+        if variant['size'] >= len(original) or zlib.decompress(path.read_bytes()) != original:
+            raise ValueError('Variant does not match package: ' + digest)
+        return digest, path
     compressed = compressed_variant(original)
     if compressed is None:
         return None
@@ -30,6 +42,44 @@ def compressed_bundle(source, output):
     path = output / (digest + '.tpk.zlib')
     path.write_bytes(compressed)
     return digest, path
+
+
+def published_variants(root):
+    # The authoring manifest can be mid-edit. Only trust existing pairs from
+    # a verified immutable snapshot, and require a matching GitHub asset below.
+    pointer = root / 'active-release.sha256'
+    if not pointer.is_file():
+        return {}
+    digest = pointer.read_text().strip()
+    if not HASH.fullmatch(digest):
+        raise ValueError('Invalid active release digest')
+    path = root / ('manifest-' + digest + '.json')
+    if not path.is_file():
+        return {}
+    if sha(path) != digest:
+        raise ValueError('Corrupt active release snapshot')
+    packages = json.loads(path.read_bytes())['packages']
+    return {p['sha256']: p['zlib'] for p in packages.values() if 'zlib' in p}
+
+
+def prepare_variants(root, manifest, output, catalog):
+    prior = published_variants(root)
+
+    def prepare(package):
+        variant = package.get('zlib')
+        if variant and prior.get(package['sha256']) == variant:
+            asset = catalog.get(variant['sha256'])
+            if (asset and asset['size'] == variant['size']
+                    and asset['name'] == variant['sha256'] + '.tpk.zlib'
+                    and asset['browser_download_url'] == variant.get('url')):
+                # No local compressed copy required for an unchanged package.
+                return variant['sha256'], None
+        return compressed_bundle(root / package['path'], output, variant)
+
+    packages = manifest['packages'].values()
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as executor:
+        return {p['sha256']: result for p, result in zip(packages, executor.map(prepare, packages))
+                if result is not None}
 
 
 def canonical(value):
@@ -41,9 +91,10 @@ def sha(path):
         for data in iter(lambda:stream.read(1024*1024),b''):h.update(data)
     return h.hexdigest()
 
-def validate_cache(root):
+def validate_cache(root, manifest=None):
     root=pathlib.Path(root).resolve()
-    manifest=json.loads((root/'manifest.json').read_bytes())
+    if manifest is None:
+        manifest=json.loads((root/'manifest.json').read_bytes())
     assert manifest['format']==1 and isinstance(manifest['cacheVersionBump'],int)
     packages=manifest['packages'];resources=manifest['resources']
     assert packages and resources
@@ -186,13 +237,9 @@ def main():
                     if asset.get('digest'):assert asset['digest']=='sha256:'+digest
                     catalog[digest]=asset
     wanted={p['sha256']:root/p['path']for p in manifest['packages'].values()}
-    compressed = {}
     compressed_dir = out / 'compressed'
     compressed_dir.mkdir(exist_ok=True)
-    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as executor:
-        for digest, result in zip(wanted, executor.map(lambda path: compressed_bundle(path, compressed_dir), wanted.values())):
-            if result is not None:
-                compressed[digest] = result
+    compressed = prepare_variants(root, manifest, compressed_dir, catalog)
     all_assets = {**wanted, **dict(compressed.values())}
     pending={k:p for k,p in all_assets.items()if k not in catalog}
     print('RELEASE_UPLOAD_PLAN missing='+str(len(pending))+' reusable='+str(len(all_assets)-len(pending)),flush=True)
@@ -227,7 +274,8 @@ def main():
         if p['sha256'] in compressed:
             compressed_sha, path = compressed[p['sha256']]
             variant = catalog[compressed_sha]
-            assert variant['size'] == path.stat().st_size
+            if path is not None:
+                assert variant['size'] == path.stat().st_size
             p['zlib'] = dict(sha256=compressed_sha, size=variant['size'], url=variant['browser_download_url'])
     candidate['transport']={'format':1,'primary':'github-releases','mode':'github-only','fallback':None}
     candidate['version']=hashlib.sha256(canonical({k:v for k,v in candidate.items()if k!='version'})).hexdigest()

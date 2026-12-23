@@ -6,7 +6,7 @@ is never overwritten. New manifests reference existing assets for unchanged
 bundles. Releases roll over before the 1,000-asset limit; older assets remain
 available for old manifests and rollback.
 
-The publisher also uploads lossless zlib variants when they save at least 32 KiB. The manifest references both representations so existing clients can still request the original TEPK files.
+Ordinary incremental builds also upload lossless zlib variants when they save at least 32 KiB. The manifest references both representations so existing clients can still request the original TEPK files.
 
 Manifests and all cache bundles download exclusively from GitHub Releases. The
 game connection supplies the immutable manifest URL and its expected SHA-256.
@@ -24,31 +24,58 @@ path variants are normalized. This applies to both resource ports and loopback.
 Local source copies remain available for publishing and rollback, but are not
 served as cache payloads. Other HTTP resources retain their existing rate limits.
 
-## Garage packages
+## Lossless packaging
 
-The v1 TEPK index gives each file its own offset, size and SHA-256. A garage
-package can store a model or image once when a loose file has exactly the same
-bytes as a range inside a TARA archive. Other duplicate files in the same
-package can also share an offset. AIR still verifies and installs every file
-under its original name. File hashes, resource revisions, cache namespace and
-the contents of the archives stay unchanged.
+A v1 TEPK index stores a byte offset, length and SHA-256 for each path.
+The AIR client reads each range independently. Loose files and identical
+ranges inside TARA archives can share storage in the same package. File
+contents, individual paths and checksums are retained. The normal incremental
+refresh uses this layout in any group when it saves at least 32 KiB both on
+the raw package and after the normal zlib selection rule.
 
-The publisher uses this layout when rebuilding a changed garage package if it
-saves at least 32 KiB both on the raw package and on the preferred download
-after applying the zlib selection rule. All other groups keep their layout.
+### Optimizing the full catalog
 
-To repack existing garage packages, run the following from the tool directory
-with a **staging copy** of the cache including its packages.
+Run this from the tool directory on a **staging copy** of the cache. Include
+the current manifest, checksum, release pointer, immutable manifest snapshot
+and packages. Keep the staging area separate from the live cache and watcher.
+
+```sh
+python compact_cache.py --cache-root /path/to/staging/assets/resource-cache/v1 --libdeflate
+```
+
+The optional `--libdeflate` switch tries libdeflate level 12 as well as
+Python zlib levels 6 and 9. Both emit standard zlib streams. The client
+requires no additional decoder. The optimizer compares complete transfers
+and leaves an unchanged package in place for savings below 8 KiB. Packages
+that receive or lose resource entries are rebuilt as a set.
+
+Resources with matching filenames, sizes and hashes can share one package.
+An optional battle resource can reuse a common package that already contains
+its files. Only package routing changes. Each ID, version, revision, scope
+and individual path remains valid. The optimized layout is rejected if the
+preferred download for one resource grows, or if any map or the common
+preload would require more bytes or more packages. Raw fallbacks can grow
+slightly from additional file table entries. Published assets and earlier
+manifest snapshots remain available for rollback.
+
+The tool stages new packages, updates the authoring manifest and checksum,
+and writes compressed streams under `variants/`. It never moves the active
+pointer. Keep the variants with the staging copy through publication.
+The publisher verifies that each staged stream expands to its original
+package. For a subsequent release, it can reuse an existing compressed
+variant from the active snapshot when the GitHub asset still matches.
+
+Publish with `publish.py`, validate unauthenticated downloads using
+`verify_public.py`, and activate through the usual release procedure.
+The release tag can advance independently of the cache format. One manifest
+can use files from several release tags.
+
+To limit a staging pass to the existing garage packages without moving any
+resources between packages, use the original command instead.
 
 ```sh
 python refresh.py --compact-garage /path/to/staging/assets/resource-cache/v1
 ```
-
-This checks the input, reads only indexed packages, writes new hash-named
-packages and updates the staging manifest and checksum. It skips source scans
-and leaves the active release pointer alone. Publish the staging copy with
-`publish.py`, verify the public downloads with `verify_public.py`, then activate
-using the normal release procedure. Keep the previous packages for rollback.
 
 ## Automatic publication on this host
 

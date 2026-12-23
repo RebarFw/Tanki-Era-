@@ -55,7 +55,7 @@ def encode_bundle(content, share=False):
 def transfer_size(binary):
     return len(compressed_variant(binary) or binary)
 
-def garage_bundle(content, original):
+def compact_bundle(content, original):
     # AIR readBytes(..., length=0) reads through EOF. Leave that layout alone.
     if not all(content.values()):
         return original
@@ -106,8 +106,7 @@ def refresh(cache_root,static_root):
         if content == original and static_root is not None:
             continue
         binary = old if static_root is None else encode_bundle(content)
-        if garage:
-            binary = garage_bundle(content, binary)
+        binary = compact_bundle(content, binary)
         if binary == old:
             continue
         digest=hashlib.sha256(binary).hexdigest();relative='packages/'+digest+'.tpk'
